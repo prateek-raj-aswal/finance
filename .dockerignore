@@ -1,0 +1,28 @@
+# Version control
+.git
+.gitignore
+
+# Environment / secrets — never bake into images
+.env
+.env.*
+!.env.example
+
+# Frontend dependency trees (installed inside container)
+node_modules
+**/node_modules
+
+# Build artefacts
+**/target
+**/build
+**/.gradle
+**/.next
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+*.swo
+
+# CI / tooling
+.github
+.claude

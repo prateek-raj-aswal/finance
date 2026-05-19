@@ -1,0 +1,9 @@
+services:
+  backend:
+    environment:
+      SPRING_PROFILES_ACTIVE: local
+    volumes:
+      # Bind-mount source for IDE-driven hot reload (e.g. Spring DevTools or JRebel).
+      # The running container still executes the JAR; this mount lets external tooling
+      # trigger restarts by touching files on the host.
+      - ./backend/src:/app/src:ro

@@ -1,0 +1,7 @@
+spring:
+  jpa:
+    show-sql: true
+logging:
+  level:
+    com.apos.finance: DEBUG
+    org.springframework.security: DEBUG

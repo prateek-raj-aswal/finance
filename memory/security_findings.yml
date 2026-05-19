@@ -1,0 +1,364 @@
+# Security Findings — APOS Finance
+# Generated: 2026-05-19
+# Stories covered: S-002 (Spring Boot scaffold), S-003 (Next.js scaffold), S-004 (Flyway migration), S-005 (CI/CD), S-006 (OpenAPI)
+
+critical_findings:
+  - id: SEC-001
+    severity: Critical
+    status: Open
+    story: S-002
+    finding: >
+      SecurityConfig does not activate the OAuth2 resource server JWT filter and
+      uses .anyRequest().permitAll(). All endpoints are unauthenticated. The
+      spring-boot-starter-oauth2-resource-server dependency is unused at runtime.
+    location: backend/src/main/java/com/apos/finance/common/config/SecurityConfig.java:26
+    blocking: true
+    recommendation: >
+      Add .oauth2ResourceServer(oauth2 -> oauth2.jwt(Customizer.withDefaults()))
+      and change .anyRequest().permitAll() to .anyRequest().authenticated().
+      Gate Swagger/api-docs behind a non-prod profile. This must be resolved
+      before any protected endpoint is added to the codebase.
+
+  - id: SEC-002
+    severity: Critical
+    status: Open
+    story: S-002
+    finding: >
+      /actuator/** is permit-all with show-details: always. Database connection
+      state, Redis connectivity, disk, and memory metrics are publicly readable
+      without authentication in all environments including production.
+    location: >
+      backend/src/main/resources/application.yml:40-41 and
+      backend/src/main/java/com/apos/finance/common/config/SecurityConfig.java:19-24
+    blocking: true
+    recommendation: >
+      Change show-details to when-authorized or never. Restrict permitAll to
+      /actuator/health only. Require authentication for /actuator/metrics and all
+      other actuator endpoints.
+
+other_findings:
+  - id: SEC-003
+    severity: High
+    status: Open
+    story: S-002
+    finding: >
+      No SessionCreationPolicy.STATELESS is set. Spring Security defaults to
+      IF_REQUIRED, creating HTTP sessions for a nominally stateless JWT API.
+    location: backend/src/main/java/com/apos/finance/common/config/SecurityConfig.java:15-29
+    recommendation: >
+      Add .sessionManagement(session ->
+      session.sessionCreationPolicy(SessionCreationPolicy.STATELESS)).
+
+  - id: SEC-004
+    severity: High
+    status: Open
+    story: S-002
+    finding: >
+      /api-docs/**, /swagger-ui/**, and /swagger-ui.html are permit-all with no
+      environment gate, exposing the full API surface to unauthenticated users in
+      production.
+    location: >
+      backend/src/main/java/com/apos/finance/common/config/SecurityConfig.java:19-24
+      backend/src/main/resources/application.yml:43-47
+    recommendation: >
+      Gate Springdoc via @Profile("!prod") or set
+      springdoc.api-docs.enabled=${SWAGGER_ENABLED:false} defaulting to false in
+      application-prod.yml.
+
+  - id: SEC-005
+    severity: Medium
+    status: Open
+    story: S-002
+    finding: >
+      JWT_ISSUER_URI defaults to http://localhost:8080 and is not overridden in
+      application-prod.yml. .env.example defines JWT_SECRET implying HMAC,
+      conflicting with the issuer-URI public-key validation approach in
+      application.yml.
+    location: >
+      backend/src/main/resources/application.yml:29-33
+      .env.example:32
+    recommendation: >
+      Remove JWT_SECRET from .env.example if issuer-URI is the chosen strategy.
+      Make JWT_ISSUER_URI required (no default) in application-prod.yml.
+
+  - id: SEC-006
+    severity: Medium
+    status: Open
+    story: S-002
+    finding: >
+      show-details: always is in the base application.yml and not overridden to
+      never in application-prod.yml, leaking infrastructure topology to all
+      authenticated users.
+    location: backend/src/main/resources/application.yml:40-41
+    recommendation: >
+      Set show-details: when-authorized in application.yml.
+      Set show-details: never in application-prod.yml.
+
+  - id: SEC-007
+    severity: Medium
+    status: Open
+    story: S-003
+    finding: >
+      api.ts throws raw server response text in the error message:
+      throw new Error(`API error ${res.status}: ${await res.text()}`).
+      Stack traces or SQL error messages from the backend would leak to the browser.
+    location: frontend/src/lib/api.ts:12
+    recommendation: >
+      Ensure a global @ControllerAdvice returns opaque ProblemDetail responses in
+      production. Parse a structured error DTO on the frontend instead of raw text.
+
+  - id: SEC-008
+    severity: Low
+    status: Open
+    story: S-003
+    finding: >
+      next 14.2.5 is pinned without a dependency update bot. Security patches
+      require manual intervention.
+    location: frontend/package.json:17
+    recommendation: >
+      Add Dependabot or Renovate. Upgrade to current 14.2.x patch or evaluate 15.x.
+
+  - id: SEC-009
+    severity: Low
+    status: Open
+    story: S-002
+    finding: >
+      flyway.baseline-on-migrate: true is active in all profiles including
+      production. A deployment against a pre-existing database without Flyway
+      history silently baselines, potentially skipping migrations.
+    location: backend/src/main/resources/application.yml:26
+    recommendation: >
+      Set baseline-on-migrate: false in application-prod.yml.
+
+  - id: SEC-NEW-001
+    severity: Medium
+    status: Open
+    story: S-004
+    finding: >
+      audit_logs append-only guarantee is advisory only. The table comment and
+      absence of updated_at express intent, but no PostgreSQL RULE, trigger, or
+      row-level security policy prevents UPDATE or DELETE by the application DB
+      user. A compromised application credential or a developer with direct DB
+      access can silently mutate or delete audit records.
+    location: >
+      backend/src/main/resources/db/migration/V001__base_schema.sql:52-71
+    recommendation: >
+      Add a PostgreSQL trigger that raises an exception on any UPDATE or DELETE
+      against audit_logs:
+        CREATE OR REPLACE FUNCTION audit_logs_immutable()
+          RETURNS trigger LANGUAGE plpgsql AS $$
+          BEGIN RAISE EXCEPTION 'audit_logs is append-only'; END; $$;
+        CREATE TRIGGER trg_audit_logs_no_mutate
+          BEFORE UPDATE OR DELETE ON audit_logs
+          FOR EACH ROW EXECUTE FUNCTION audit_logs_immutable();
+      Alternatively, REVOKE UPDATE, DELETE ON audit_logs FROM <app_role>.
+
+  - id: SEC-NEW-002
+    severity: High
+    status: Open
+    story: S-004
+    finding: >
+      workspace_members.role defaults to 'OWNER'. Any INSERT that omits the role
+      column silently grants the maximum privilege level. The safe default for a
+      role column is the least-privileged value ('MEMBER' or 'VIEWER').
+    location: >
+      backend/src/main/resources/db/migration/V001__base_schema.sql:43
+    recommendation: >
+      Change the column definition to:
+        role VARCHAR(50) NOT NULL DEFAULT 'MEMBER'
+      Explicit owner grants should be made intentionally at workspace creation
+      time only. This is a DDL change requiring a new Flyway migration (V002).
+
+  - id: SEC-NEW-003
+    severity: Medium
+    status: Open
+    story: S-005
+    finding: >
+      Trivy is configured with ignore-unfixed: true. CVEs for which no upstream
+      fix exists are silently excluded from scan output and do not appear in build
+      logs or summaries. The team has no visibility into the unfixed HIGH/CRITICAL
+      vulnerability surface even though those CVEs may be exploitable.
+    location: >
+      .github/workflows/security.yml:22
+    recommendation: >
+      Add a separate Trivy step without ignore-unfixed (format: sarif, upload to
+      GitHub Security / GHAS) for visibility. The blocking step can retain
+      ignore-unfixed: true to avoid false-positive build failures.
+
+  - id: SEC-NEW-004
+    severity: Medium
+    status: Open
+    story: S-005
+    finding: >
+      All GitHub Actions are pinned to mutable major-version tags (e.g., @v4,
+      @0.24.0) rather than immutable commit SHAs. A compromised action maintainer
+      account can push malicious code to the same tag, causing it to execute in
+      the pipeline with access to repository secrets.
+    location: >
+      .github/workflows/ci.yml:18,22,31,45
+      .github/workflows/security.yml:16,20
+    recommendation: >
+      Pin all actions to full commit SHAs with the tag as a comment. Example:
+        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4
+        uses: aquasecurity/trivy-action@76071ef0d7ec797419534a183b498b4d6366cf37 # 0.24.0
+      Use the existing Dependabot github-actions config to keep SHAs current.
+
+  - id: SEC-NEW-005
+    severity: Low
+    status: Open
+    story: S-006
+    finding: >
+      HealthController returns a hardcoded version string "1.0.0" on an
+      unauthenticated endpoint. The version aids attacker fingerprinting and will
+      drift out of sync with the actual application version.
+    location: >
+      backend/src/main/java/com/apos/finance/common/controller/HealthController.java:20
+    recommendation: >
+      Remove the version key from the health response, or inject it from
+      build.gradle via Spring Boot's BuildProperties bean. For production,
+      consider removing version disclosure entirely.
+
+  # ---- S-007: OAuth2 Google login / JWT issuance ----
+
+  - id: SEC-001
+    severity: Critical
+    status: Resolved
+    story: S-007
+    note: >
+      SecurityConfig now sets .anyRequest().authenticated() and wires
+      .oauth2ResourceServer with an explicit JwtDecoder bean. Resolved by S-007.
+
+  - id: SEC-003
+    severity: High
+    status: Resolved
+    story: S-007
+    note: >
+      SessionCreationPolicy.STATELESS is now set in SecurityConfig line 31.
+      Resolved by S-007.
+
+  - id: SEC-S007-001
+    severity: Critical
+    status: Open
+    story: S-007
+    finding: >
+      Both the access token and refresh token are delivered as plain-text URL
+      query parameters in the OAuth2 success redirect
+      (/auth/callback?accessToken=<jwt>&refreshToken=<jwt>). Both tokens are
+      durably written to browser history, server-side access logs, proxy/CDN
+      logs, and may leak via Referer headers. The refresh token has a 7-day TTL.
+    location: >
+      backend/src/main/java/com/apos/finance/auth/security/OAuth2LoginSuccessHandler.java:51-53
+    blocking: true
+    recommendation: >
+      Replace query-parameter token delivery with either:
+      (1) Preferred: server-issued short-lived opaque code stored in Redis
+          (60s TTL) exchanged via POST /api/v1/auth/token.
+      (2) MVP acceptable: refresh token in HttpOnly+Secure+SameSite=Strict
+          cookie; access token in the redirect fragment (#accessToken=...)
+          which is not sent to servers or stored by proxies.
+
+  - id: SEC-S007-002
+    severity: Critical
+    status: Open
+    story: S-007
+    finding: >
+      Soft-deleted users (deleted_at IS NOT NULL) are issued valid access and
+      refresh JWTs. UserProvisioningService.findOrCreateUser does not check
+      deletedAt before calling updateLastLogin and returning the user to the
+      token issuance path. Soft-delete has no effect on authentication.
+    location: >
+      backend/src/main/java/com/apos/finance/auth/service/UserProvisioningService.java:26-36
+    blocking: true
+    recommendation: >
+      Add a deletedAt null-check in both .map() paths inside findOrCreateUser.
+      Throw DisabledException when deletedAt is non-null. Spring Security will
+      route this to the failure handler.
+
+  - id: SEC-S007-003
+    severity: High
+    status: Open
+    story: S-007
+    finding: >
+      The resource server JwtDecoder performs no validation of the `type` claim.
+      A refresh token (type=refresh, 7-day TTL) is accepted as a bearer token
+      on any protected API endpoint. A stolen refresh token is also a long-lived
+      API credential.
+    location: >
+      backend/src/main/java/com/apos/finance/common/config/SecurityConfig.java:54-58
+    recommendation: >
+      Add a DelegatingOAuth2TokenValidator that rejects tokens whose `type`
+      claim is not "access". Wire it into the NimbusJwtDecoder via
+      setJwtValidator().
+
+  - id: SEC-S007-004
+    severity: High
+    status: Open
+    story: S-007
+    finding: >
+      OAuth2LoginFailureHandler writes exception.getMessage() verbatim into the
+      JSON 401 response, potentially exposing registration IDs, provider error
+      details, or internal configuration.
+    location: >
+      backend/src/main/java/com/apos/finance/auth/security/OAuth2LoginFailureHandler.java:20-21
+    recommendation: >
+      Return a static {"error":"authentication_failed"}. Log the message
+      server-side at WARN level only.
+
+  - id: SEC-S007-005
+    severity: High
+    status: Open
+    story: S-007
+    finding: >
+      X-Forwarded-For is trusted unconditionally in extractClientIp. Any client
+      can spoof an arbitrary IP address into the audit log.
+    location: >
+      backend/src/main/java/com/apos/finance/auth/security/OAuth2LoginSuccessHandler.java:56-62
+    recommendation: >
+      Set server.forward-headers-strategy=FRAMEWORK and configure
+      server.tomcat.remoteip.internal-proxies to the load balancer CIDR, or
+      use a non-spoofable header from the reverse proxy (e.g., X-Real-IP).
+
+  - id: SEC-S007-006
+    severity: Medium
+    status: Open
+    story: S-007
+    finding: >
+      JWT_SECRET has no minimum-length enforcement in JwtTokenService. A secret
+      shorter than 32 bytes weakens HMAC-SHA256 and enables offline brute-force
+      against any intercepted token.
+    location: >
+      backend/src/main/java/com/apos/finance/auth/service/JwtTokenService.java:29-31
+    recommendation: >
+      Enforce a minimum of 32 bytes in the constructor. Throw
+      IllegalStateException on startup if the secret is too short.
+
+  - id: SEC-S007-007
+    severity: Medium
+    status: Open
+    story: S-007
+    finding: >
+      UserProvisioningService merges accounts by email across OAuth2 providers.
+      An unknown (provider, providerId) with an email matching an existing user
+      inherits that user's account and workspace. This is a cross-provider
+      account-takeover vector if a second provider is ever added.
+    location: >
+      backend/src/main/java/com/apos/finance/auth/service/UserProvisioningService.java:28-30
+    recommendation: >
+      Remove the cross-provider email fallback. Unknown provider+providerId
+      should always create a new user. Account linking must be an explicit
+      authenticated action.
+
+  - id: SEC-S007-008
+    severity: Medium
+    status: Open
+    story: S-007
+    finding: >
+      spring.security.oauth2.resourceserver.jwt.issuer-uri: ${JWT_ISSUER_URI}
+      is dead config — the explicit JwtDecoder bean in SecurityConfig is used
+      instead. The ${JWT_ISSUER_URI} env var is still required at startup,
+      causing startup failure in environments where it is absent.
+    location: >
+      backend/src/main/resources/application.yml:40-42
+    recommendation: >
+      Remove the spring.security.oauth2.resourceserver.jwt block from
+      application.yml. SEC-005 can be closed once this is done.
