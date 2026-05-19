@@ -19,7 +19,7 @@ jobs:
       - name: Run Trivy vulnerability scan
         # Pin to commit SHA for supply-chain safety. Update SHA when bumping version.
         # aquasecurity/trivy-action@0.24.0 → SHA: 6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8
-        uses: aquasecurity/trivy-action@6e7b7d1fd3e4fef0c5fa8cce1229c54b2c9bd0d8
+        uses: aquasecurity/trivy-action@ed142fd0673e97e23eac54620cfb913e5ce36c25
         with:
           scan-type: 'fs'
           scan-ref: '.'
